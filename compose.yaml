@@ -1,0 +1,18 @@
+services:
+  web-firewall:
+    image: ${IMAGE_NAME:-ghcr.io/isredjiang/web-firewall:latest}
+    build:
+      context: .
+      dockerfile: server/manifest/docker/Dockerfile
+    network_mode: host
+    privileged: true
+    restart: unless-stopped
+    volumes:
+      - /etc/sysctl.conf:/etc/sysctl.conf
+      - /proc:/host_proc
+      - firewall-config:/web-firewall/manifest/config
+      - firewall-log:/web-firewall/log
+
+volumes:
+  firewall-config:
+  firewall-log:

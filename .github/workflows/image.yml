@@ -21,17 +21,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/metadata-action@v5
-        id: meta
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-            type=ref,event=tag
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./server/manifest/docker/Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+      - name: Build and push with Docker Compose
+        shell: bash
+        run: |
+          repository="${GITHUB_REPOSITORY,,}"
+          tag=latest
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then tag="$GITHUB_REF_NAME"; fi
+          export IMAGE_NAME="ghcr.io/${repository}:${tag}"
+          docker compose build
+          docker compose push
