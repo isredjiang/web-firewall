@@ -1,6 +1,6 @@
 services:
   web-firewall:
-    image: ${IMAGE_NAME:-ghcr.io/isredjiang/web-firewall:latest}
+    image: ${IMAGE_NAME:-ghcr.io/isredjiang/web-firewall:firewalld-0.01}
     build:
       context: .
       dockerfile: server/manifest/docker/Dockerfile
@@ -8,6 +8,7 @@ services:
     privileged: true
     restart: unless-stopped
     volumes:
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
       - /etc/sysctl.conf:/etc/sysctl.conf
       - /proc:/host_proc
       - ./config:/web-firewall/manifest/config

@@ -17,13 +17,13 @@ FROM alpine:latest
 
 WORKDIR /web-firewall
 
-RUN apk add nftables
+RUN apk add --no-cache ca-certificates
 
 COPY --from=builder /building/server /web-firewall/server
 COPY ./server/resource /web-firewall/resource
 COPY --from=building /building/dist /web-firewall/resource/public/html
-COPY ./server/manifest/config /web-firewall/manifest/config 
-RUN rm -rf /web-firewall/manifest/config/config.yaml 
+COPY ./server/manifest/config /web-firewall/manifest/config
+RUN rm -rf /web-firewall/manifest/config/config.yaml
 RUN mv /web-firewall/manifest/config/config.yaml.docker /web-firewall/manifest/config/config.yaml
 COPY ./server/resource/db.sqlite3.bak /web-firewall/manifest/config/db.sqlite3
 RUN mkdir -p /web-firewall/default-config && cp /web-firewall/manifest/config/config.yaml /web-firewall/manifest/config/db.sqlite3 /web-firewall/default-config/

@@ -4,6 +4,7 @@ go 1.23.0
 
 require (
 	github.com/go-co-op/gocron/v2 v2.11.0
+	github.com/godbus/dbus/v5 v5.1.0
 	github.com/gogf/gf/contrib/drivers/sqlite/v2 v2.7.3
 	github.com/gogf/gf/v2 v2.7.3
 	github.com/gorilla/websocket v1.5.3

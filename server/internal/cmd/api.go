@@ -8,11 +8,10 @@ import (
 	"regexp"
 	"server/internal/consts"
 	"server/internal/controller/audit"
+	firewalldController "server/internal/controller/firewalld"
 	"server/internal/controller/home"
 	"server/internal/controller/login"
-	"server/internal/controller/policy"
 	"server/internal/controller/public"
-	"server/internal/controller/route"
 	"server/internal/controller/system"
 	"server/internal/global"
 	"server/internal/service"
@@ -73,18 +72,8 @@ func register() func(ctx context.Context, parser *gcmd.Parser) (err error) {
 					auth.Group("/", func(private *ghttp.RouterGroup) {
 						private.Middleware(service.Middleware().ConfigLog)
 
-						// firewall 策略管理
-						private.Group("/policy", func(u *ghttp.RouterGroup) {
-							u.Bind(
-								policy.NewV1(),
-							)
-						})
-
-						private.Group("/route", func(u *ghttp.RouterGroup) {
-							u.Middleware(service.Middleware().IsForward)
-							u.Bind(
-								route.NewV1(),
-							)
+						private.Group("/firewalld", func(u *ghttp.RouterGroup) {
+							u.Bind(firewalldController.New())
 						})
 
 						// 操作日志

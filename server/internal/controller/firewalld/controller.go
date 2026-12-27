@@ -1,0 +1,136 @@
+package firewalld
+
+import (
+	"context"
+	"server/internal/firewalld"
+
+	"github.com/gogf/gf/v2/frame/g"
+)
+
+type Controller struct{ manager *firewalld.Manager }
+
+func New() *Controller {
+	return &Controller{manager: firewalld.NewManager(firewalld.NewDBus(), firewalld.NewGroups("./manifest/config/firewalld-groups.json"))}
+}
+
+type ZonesReq struct {
+	g.Meta `path:"/zones" method:"get" tags:"Firewalld"`
+}
+type ZonesRes struct {
+	Zones   []string `json:"zones"`
+	Default string   `json:"default"`
+}
+
+func (c *Controller) Zones(ctx context.Context, _ *ZonesReq) (*ZonesRes, error) {
+	zones, def, err := c.manager.Zones(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &ZonesRes{Zones: zones, Default: def}, nil
+}
+
+type PortsReq struct {
+	g.Meta `path:"/ports" method:"get" tags:"Firewalld"`
+	Zone   string `json:"zone" v:"required"`
+}
+type PortsRes struct {
+	Ports []firewalld.Port `json:"ports"`
+}
+
+func (c *Controller) Ports(ctx context.Context, req *PortsReq) (*PortsRes, error) {
+	ports, err := c.manager.List(ctx, req.Zone)
+	if err != nil {
+		return nil, err
+	}
+	return &PortsRes{Ports: ports}, nil
+}
+
+type AddPortReq struct {
+	g.Meta   `path:"/ports" method:"post" tags:"Firewalld"`
+	Zone     string `json:"zone" v:"required"`
+	Port     string `json:"port" v:"required"`
+	Protocol string `json:"protocol" v:"required"`
+}
+type AddPortRes struct{}
+
+func (c *Controller) AddPort(ctx context.Context, req *AddPortReq) (*AddPortRes, error) {
+	err := c.manager.Set(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol}, true)
+	if err != nil {
+		return nil, err
+	}
+	return &AddPortRes{}, nil
+}
+
+type DeletePortReq struct {
+	g.Meta   `path:"/ports/delete" method:"post" tags:"Firewalld"`
+	Zone     string `json:"zone" v:"required"`
+	Port     string `json:"port" v:"required"`
+	Protocol string `json:"protocol" v:"required"`
+}
+type DeletePortRes struct{}
+
+func (c *Controller) DeletePort(ctx context.Context, req *DeletePortReq) (*DeletePortRes, error) {
+	err := c.manager.Set(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol}, false)
+	if err != nil {
+		return nil, err
+	}
+	return &DeletePortRes{}, nil
+}
+
+type GroupsReq struct {
+	g.Meta `path:"/groups" method:"get" tags:"Firewalld"`
+}
+type GroupsRes struct {
+	Groups []string `json:"groups"`
+}
+
+func (c *Controller) Groups(_ context.Context, _ *GroupsReq) (*GroupsRes, error) {
+	groups, err := c.manager.Groups().List()
+	if err != nil {
+		return nil, err
+	}
+	return &GroupsRes{Groups: groups}, nil
+}
+
+type AddGroupReq struct {
+	g.Meta `path:"/groups" method:"post" tags:"Firewalld"`
+	Name   string `json:"name" v:"required"`
+}
+type AddGroupRes struct{}
+
+func (c *Controller) AddGroup(_ context.Context, req *AddGroupReq) (*AddGroupRes, error) {
+	if err := c.manager.Groups().Add(req.Name); err != nil {
+		return nil, err
+	}
+	return &AddGroupRes{}, nil
+}
+
+type DeleteGroupReq struct {
+	g.Meta `path:"/groups/delete" method:"post" tags:"Firewalld"`
+	Name   string `json:"name" v:"required"`
+}
+type DeleteGroupRes struct{}
+
+func (c *Controller) DeleteGroup(_ context.Context, req *DeleteGroupReq) (*DeleteGroupRes, error) {
+	if err := c.manager.Groups().Delete(req.Name); err != nil {
+		return nil, err
+	}
+	return &DeleteGroupRes{}, nil
+}
+
+type AssignReq struct {
+	g.Meta   `path:"/groups/assign" method:"post" tags:"Firewalld"`
+	Zone     string `json:"zone" v:"required"`
+	Port     string `json:"port" v:"required"`
+	Protocol string `json:"protocol" v:"required"`
+	Group    string `json:"group"`
+}
+type AssignRes struct{}
+
+func (c *Controller) Assign(ctx context.Context, req *AssignReq) (*AssignRes, error) {
+	err := c.manager.Assign(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol}, req.Group)
+	if err != nil {
+		return nil, err
+	}
+	return &AssignRes{}, nil
+}
