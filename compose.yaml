@@ -10,9 +10,5 @@ services:
     volumes:
       - /etc/sysctl.conf:/etc/sysctl.conf
       - /proc:/host_proc
-      - firewall-config:/web-firewall/manifest/config
-      - firewall-log:/web-firewall/log
-
-volumes:
-  firewall-config:
-  firewall-log:
+      - ./config:/web-firewall/manifest/config
+      - ./log:/web-firewall/log

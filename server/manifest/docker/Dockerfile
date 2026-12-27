@@ -26,6 +26,9 @@ COPY ./server/manifest/config /web-firewall/manifest/config
 RUN rm -rf /web-firewall/manifest/config/config.yaml 
 RUN mv /web-firewall/manifest/config/config.yaml.docker /web-firewall/manifest/config/config.yaml
 COPY ./server/resource/db.sqlite3.bak /web-firewall/manifest/config/db.sqlite3
+RUN mkdir -p /web-firewall/default-config && cp /web-firewall/manifest/config/config.yaml /web-firewall/manifest/config/db.sqlite3 /web-firewall/default-config/
+COPY ./server/manifest/docker/entrypoint.sh /web-firewall/entrypoint.sh
+RUN chmod +x /web-firewall/entrypoint.sh
 
 VOLUME [ "/web-firewall/manifest/config", "/web-firewall/log" ]
-ENTRYPOINT ["/web-firewall/server"]
+ENTRYPOINT ["/web-firewall/entrypoint.sh"]
