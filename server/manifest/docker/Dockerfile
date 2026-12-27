@@ -9,8 +9,8 @@ RUN go build .
 FROM node:20 AS building
 WORKDIR /building
 COPY ./web /building
-RUN npm install -g pnpm
-RUN pnpm install
+RUN npm install -g pnpm@9
+RUN pnpm install --frozen-lockfile
 RUN pnpm build
 
 FROM alpine:latest
