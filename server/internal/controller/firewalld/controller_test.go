@@ -16,7 +16,10 @@ import (
 	backend "server/internal/firewalld"
 )
 
-type fakeFirewall struct{ runtime, permanent map[string]backend.Port }
+type fakeFirewall struct {
+	runtime, permanent         map[string]backend.Port
+	runtimeRich, permanentRich map[string]map[string]bool
+}
 type fakePolicy struct{ runtime, permanent backend.PolicyState }
 
 func (f *fakePolicy) ReadPolicy(_ context.Context, permanent bool) (backend.PolicyState, error) {
@@ -40,6 +43,32 @@ func (f *fakePolicy) WritePolicyRules(_ context.Context, permanent bool, rules [
 
 func (f *fakeFirewall) Zones(context.Context) ([]string, string, error) {
 	return []string{"public"}, "public", nil
+}
+func (f *fakeFirewall) RichRules(_ context.Context, zone string, permanent bool) ([]string, error) {
+	data := f.runtimeRich
+	if permanent {
+		data = f.permanentRich
+	}
+	out := []string{}
+	for rule := range data[zone] {
+		out = append(out, rule)
+	}
+	return out, nil
+}
+func (f *fakeFirewall) ChangeRich(_ context.Context, zone, rule string, permanent, add bool) error {
+	data := f.runtimeRich
+	if permanent {
+		data = f.permanentRich
+	}
+	if data[zone] == nil {
+		data[zone] = map[string]bool{}
+	}
+	if add {
+		data[zone][rule] = true
+	} else {
+		delete(data[zone], rule)
+	}
+	return nil
 }
 func (f *fakeFirewall) Ports(_ context.Context, zone string, permanent bool) ([]backend.Port, error) {
 	data := f.runtime
@@ -75,7 +104,7 @@ func TestHTTPPortAndGroupFlow(t *testing.T) {
 	}
 	g.Cfg().SetAdapter(adapter)
 	p := backend.Port{Zone: "public", Port: "80", Protocol: "tcp"}
-	f := &fakeFirewall{runtime: map[string]backend.Port{"public/tcp/80": p}, permanent: map[string]backend.Port{"public/tcp/80": p}}
+	f := &fakeFirewall{runtime: map[string]backend.Port{"public/tcp/80": p}, permanent: map[string]backend.Port{"public/tcp/80": p}, runtimeRich: map[string]map[string]bool{}, permanentRich: map[string]map[string]bool{}}
 	reloads := 0
 	policy := &fakePolicy{}
 	c := &Controller{manager: backend.NewManager(f, backend.NewGroups(filepath.Join(t.TempDir(), "groups.json"))), outbound: backend.NewOutboundManager(policy), reload: func(context.Context) error {
@@ -155,8 +184,20 @@ func TestHTTPPortAndGroupFlow(t *testing.T) {
 	if err := json.Unmarshal(out["data"], &resultOut); err != nil || len(resultOut.Ports) != 1 || !resultOut.Ports[0].Runtime || !resultOut.Ports[0].Permanent {
 		t.Fatalf("outbound result: %s %v", out["data"], err)
 	}
-	call("POST", "/outbound/delete", `{"port":"25","protocol":"tcp"}`)
+	call("POST", "/outbound/edit", `{"oldPort":"25","oldProtocol":"tcp","port":"26","protocol":"tcp"}`)
+	if reloads != 4 {
+		t.Fatal("outbound edit did not reload")
+	}
+	call("POST", "/outbound/delete", `{"port":"26","protocol":"tcp"}`)
 	if len(policy.runtime.Rules) != 0 || len(policy.permanent.Rules) != 0 {
 		t.Fatal("outbound rule was not removed")
+	}
+	call("POST", "/ports", `{"zone":"public","port":"86","protocol":"tcp","action":"reject"}`)
+	if reloads != 5 || len(f.runtimeRich["public"]) != 1 || len(f.permanentRich["public"]) != 1 {
+		t.Fatal("reject was not added and reloaded")
+	}
+	call("POST", "/ports/edit", `{"zone":"public","oldPort":"86","oldProtocol":"tcp","oldAction":"reject","port":"87","protocol":"udp","action":"allow"}`)
+	if reloads != 6 || len(f.runtimeRich["public"]) != 0 || f.runtime["public/udp/87"].Port != "87" {
+		t.Fatal("rule was not edited and reloaded")
 	}
 }

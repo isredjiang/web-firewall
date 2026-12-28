@@ -9,13 +9,51 @@ import (
 )
 
 type fakeBackend struct {
-	runtime, permanent map[string]Port
-	calls              []string
-	fail               string
+	runtime, permanent         map[string]Port
+	runtimeRich, permanentRich map[string]map[string]bool
+	calls                      []string
+	fail                       string
+	failPort                   string
 }
 
 func newFake() *fakeBackend {
-	return &fakeBackend{runtime: map[string]Port{}, permanent: map[string]Port{}}
+	return &fakeBackend{runtime: map[string]Port{}, permanent: map[string]Port{}, runtimeRich: map[string]map[string]bool{}, permanentRich: map[string]map[string]bool{}}
+}
+func (f *fakeBackend) RichRules(_ context.Context, zone string, permanent bool) ([]string, error) {
+	data := f.runtimeRich
+	if permanent {
+		data = f.permanentRich
+	}
+	out := []string{}
+	for rule := range data[zone] {
+		out = append(out, rule)
+	}
+	return out, nil
+}
+func (f *fakeBackend) ChangeRich(_ context.Context, zone, rule string, permanent, add bool) error {
+	data := f.runtimeRich
+	side := "runtime"
+	if permanent {
+		data = f.permanentRich
+		side = "permanent"
+	}
+	action := "remove"
+	if add {
+		action = "add"
+	}
+	f.calls = append(f.calls, side+":"+action)
+	if f.fail == side+":"+action {
+		return errors.New("simulated failure")
+	}
+	if data[zone] == nil {
+		data[zone] = map[string]bool{}
+	}
+	if add {
+		data[zone][rule] = true
+	} else {
+		delete(data[zone], rule)
+	}
+	return nil
 }
 func (f *fakeBackend) Zones(context.Context) ([]string, string, error) {
 	return []string{"public", "home"}, "public", nil
@@ -46,7 +84,7 @@ func (f *fakeBackend) Change(_ context.Context, p Port, permanent, add bool) err
 	}
 	call := side + ":" + action
 	f.calls = append(f.calls, call)
-	if f.fail == call {
+	if f.fail == call && (f.failPort == "" || f.failPort == p.Port) {
 		return errors.New("simulated failure")
 	}
 	if add {
@@ -181,5 +219,86 @@ func TestDescriptionsAndNumericOrder(t *testing.T) {
 	}
 	if err := m.Describe(ctx, Port{Zone: "public", Port: "44", Protocol: "tcp"}, "bad"); err == nil {
 		t.Fatal("description saved for absent port")
+	}
+}
+
+func TestRejectAndEditPreservesMetadata(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	g := NewGroups(filepath.Join(t.TempDir(), "groups.json"))
+	m := NewManager(f, g)
+	old := Port{Zone: "public", Port: "80", Protocol: "tcp", Action: "allow"}
+	if err := m.Set(ctx, old, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Add("网站"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Assign(ctx, old, "网站"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Describe(ctx, old, "旧备注"); err != nil {
+		t.Fatal(err)
+	}
+	other := `rule family="ipv4" source address="192.0.2.1" reject`
+	f.runtimeRich["public"] = map[string]bool{other: true}
+	f.permanentRich["public"] = map[string]bool{other: true}
+	next := Port{Zone: "public", Port: "85", Protocol: "udp", Action: "reject"}
+	if err := m.Edit(ctx, old, next); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(ctx, "public")
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list: %v %v", list, err)
+	}
+	if list[0].Port != "85" || list[0].Action != "reject" || list[0].Group != "网站" || list[0].Description != "旧备注" || !list[0].Runtime || !list[0].Permanent {
+		t.Fatalf("edited: %+v", list[0])
+	}
+	if !f.runtimeRich["public"][other] || !f.permanentRich["public"][other] {
+		t.Fatal("unrelated rich rule removed")
+	}
+	if err := m.Set(ctx, next, false); err != nil {
+		t.Fatal(err)
+	}
+	if !f.runtimeRich["public"][other] {
+		t.Fatal("unrelated rule removed")
+	}
+}
+func TestEditRejectsConflicts(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	m := NewManager(f, NewGroups(filepath.Join(t.TempDir(), "groups.json")))
+	a := Port{Zone: "public", Port: "80", Protocol: "tcp"}
+	b := Port{Zone: "public", Port: "81", Protocol: "tcp"}
+	if err := m.Set(ctx, a, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Set(ctx, b, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Edit(ctx, a, b); err == nil {
+		t.Fatal("allowed overwrite")
+	}
+	if len(f.runtime) != 2 || len(f.permanent) != 2 {
+		t.Fatal("existing rules changed")
+	}
+}
+
+func TestEditRollsBackNewRuleWhenOldRemovalFails(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	m := NewManager(f, NewGroups(filepath.Join(t.TempDir(), "groups.json")))
+	old := Port{Zone: "public", Port: "80", Protocol: "tcp"}
+	next := Port{Zone: "public", Port: "81", Protocol: "tcp"}
+	if err := m.Set(ctx, old, true); err != nil {
+		t.Fatal(err)
+	}
+	f.fail = "permanent:remove"
+	f.failPort = "80"
+	if err := m.Edit(ctx, old, next); err == nil {
+		t.Fatal("expected edit failure")
+	}
+	if len(f.runtime) != 1 || len(f.permanent) != 1 || f.runtime[key(old)].Port != "80" || f.permanent[key(old)].Port != "80" {
+		t.Fatalf("original not preserved: %#v %#v", f.runtime, f.permanent)
 	}
 }

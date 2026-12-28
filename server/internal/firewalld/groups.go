@@ -177,3 +177,26 @@ func (g *Groups) Assign(key, group string) error {
 	}
 	return fmt.Errorf("分组不存在")
 }
+
+// Move transfers panel metadata without changing the firewall itself.
+func (g *Groups) Move(oldKey, newKey string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	d, err := g.load()
+	if err != nil {
+		return err
+	}
+	if value, ok := d.Assignments[oldKey]; ok {
+		d.Assignments[newKey] = value
+	} else {
+		delete(d.Assignments, newKey)
+	}
+	if value, ok := d.Descriptions[oldKey]; ok {
+		d.Descriptions[newKey] = value
+	} else {
+		delete(d.Descriptions, newKey)
+	}
+	delete(d.Assignments, oldKey)
+	delete(d.Descriptions, oldKey)
+	return g.save(d)
+}

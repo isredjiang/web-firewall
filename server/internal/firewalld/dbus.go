@@ -119,6 +119,49 @@ func (d *DBus) Change(ctx context.Context, p Port, permanent, add bool) error {
 	return err
 }
 
+func (d *DBus) RichRules(ctx context.Context, zone string, permanent bool) ([]string, error) {
+	var body []interface{}
+	var err error
+	if permanent {
+		var path dbus.ObjectPath
+		path, err = d.zonePath(ctx, zone)
+		if err != nil {
+			return nil, err
+		}
+		body, err = d.call(ctx, path, service+".config.zone.getRichRules")
+	} else {
+		body, err = d.call(ctx, rootPath, service+".zone.getRichRules", zone)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var rules []string
+	if err = dbus.Store(body, &rules); err != nil {
+		return nil, err
+	}
+	return rules, nil
+}
+func (d *DBus) ChangeRich(ctx context.Context, zone, rule string, permanent, add bool) error {
+	method := "removeRichRule"
+	if add {
+		method = "addRichRule"
+	}
+	if permanent {
+		path, err := d.zonePath(ctx, zone)
+		if err != nil {
+			return err
+		}
+		_, err = d.call(ctx, path, service+".config.zone."+method, rule)
+		return err
+	}
+	if add {
+		_, err := d.call(ctx, rootPath, service+".zone."+method, zone, rule, int32(0))
+		return err
+	}
+	_, err := d.call(ctx, rootPath, service+".zone."+method, zone, rule)
+	return err
+}
+
 func (d *DBus) policyPath(ctx context.Context) (dbus.ObjectPath, error) {
 	body, err := d.call(ctx, configPath, service+".config.getPolicyByName", outboundPolicyName)
 	if err != nil {

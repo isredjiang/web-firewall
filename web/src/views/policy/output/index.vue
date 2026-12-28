@@ -9,6 +9,7 @@ const rules = ref<Rule[]>([]);
 const pending = ref(false);
 const loading = ref(false);
 const showAdd = ref(false);
+const editing = ref<Rule | null>(null);
 const port = ref('');
 const protocol = ref('tcp');
 async function refresh() {
@@ -20,8 +21,9 @@ async function refresh() {
 async function add() {
   const value = port.value.trim();
   if (!value) { window.$message?.warning('请输入目标端口'); return; }
-  const { error } = await requestV1({ url: '/firewalld/outbound', method: 'POST', data: { port: value, protocol: protocol.value } });
-  if (!error) { showAdd.value = false; port.value = ''; await refresh(); window.$message?.success('已添加出站拒绝规则并重载'); }
+  const original = editing.value;
+  const { error } = await requestV1({ url: original ? '/firewalld/outbound/edit' : '/firewalld/outbound', method: 'POST', data: { port: value, protocol: protocol.value, ...(original ? { oldPort:original.port, oldProtocol:original.protocol } : {}) } });
+  if (!error) { showAdd.value = false; editing.value = null; port.value = ''; await refresh(); window.$message?.success('出站规则已保存并重载'); }
   else await refresh();
 }
 function remove(row: Rule) {
@@ -35,7 +37,7 @@ const columns = computed<any>(() => [
   { title:'动作',render:() => h(NTag,{type:'error'},{default:()=> '拒绝'}) },
   { title:'运行中',render:(row:Rule) => h(NTag,{type:row.runtime?'success':'warning'},{default:()=>row.runtime?'生效':'未生效'}) },
   { title:'永久配置',render:(row:Rule) => h(NTag,{type:row.permanent?'success':'warning'},{default:()=>row.permanent?'已保存':'未保存'}) },
-  { title:'操作',render:(row:Rule) => h(NButton,{size:'small',type:'error',secondary:true,onClick:()=>remove(row)},{default:()=> '移除'}) }
+  { title:'操作',render:(row:Rule) => h('div',{style:'display:flex;gap:8px'},[h(NButton,{size:'small',onClick:()=>{editing.value=row;port.value=row.port;protocol.value=row.protocol;showAdd.value=true}},{default:()=> '编辑'}),h(NButton,{size:'small',type:'error',secondary:true,onClick:()=>remove(row)},{default:()=> '移除'})]) }
 ]);
 refresh();
 </script>
@@ -50,15 +52,15 @@ refresh();
     </NAlert>
     <NAlert v-if="pending" type="warning">永久策略已保存，但尚未在运行配置生效。请检查 firewalld 状态并手动重载。</NAlert>
     <NCard title="出站拒绝规则">
-      <template #header-extra><NSpace><NButton @click="refresh">刷新</NButton><NButton type="primary" @click="showAdd = true">新增拒绝</NButton></NSpace></template>
+      <template #header-extra><NSpace><NButton @click="refresh">刷新</NButton><NButton type="primary" @click="editing = null; port = ''; protocol = 'tcp'; showAdd = true">新增拒绝</NButton></NSpace></template>
       <NDataTable :columns="columns" :data="rules" :loading="loading" />
     </NCard>
-    <NModal v-model:show="showAdd" preset="card" title="新增出站拒绝" style="width: min(560px, 95vw)">
+    <NModal v-model:show="showAdd" preset="card" :title="editing ? '编辑出站拒绝' : '新增出站拒绝'" style="width: min(560px, 95vw)">
       <NForm label-placement="top">
         <NFormItem label="协议"><NSelect v-model:value="protocol" :options="[{label:'TCP',value:'tcp'},{label:'UDP',value:'udp'}]" /></NFormItem>
         <NFormItem label="目标端口或范围"><NInput v-model:value="port" placeholder="例如 25 或 8000-8010" /></NFormItem>
       </NForm>
-      <template #footer><NSpace justify="end"><NButton @click="showAdd = false">取消</NButton><NButton type="primary" @click="add">添加并重载</NButton></NSpace></template>
+      <template #footer><NSpace justify="end"><NButton @click="showAdd = false">取消</NButton><NButton type="primary" @click="add">保存并重载</NButton></NSpace></template>
     </NModal>
   </div>
 </template>

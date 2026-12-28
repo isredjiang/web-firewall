@@ -123,6 +123,9 @@ func (m *OutboundManager) Set(ctx context.Context, port, protocol string, add bo
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.setLocked(ctx, port, protocol, add)
+}
+func (m *OutboundManager) setLocked(ctx context.Context, port, protocol string, add bool) (bool, error) {
 	runtime, permanent, err := m.states(ctx)
 	if err != nil {
 		return false, err
@@ -158,4 +161,44 @@ func (m *OutboundManager) Set(ctx context.Context, port, protocol string, add bo
 		}
 	}
 	return permanent.Exists && !runtime.Exists, nil
+}
+
+func (m *OutboundManager) Edit(ctx context.Context, oldPort, oldProtocol, port, protocol string) error {
+	if err := validPort(Port{Zone: "public", Port: oldPort, Protocol: oldProtocol}); err != nil {
+		return err
+	}
+	if err := validPort(Port{Zone: "public", Port: port, Protocol: protocol}); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list, _, err := m.List(ctx)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, v := range list {
+		if v.Port == oldPort && v.Protocol == oldProtocol {
+			found = true
+		}
+		if v.Port == port && v.Protocol == protocol && (port != oldPort || protocol != oldProtocol) {
+			return fmt.Errorf("目标规则已存在")
+		}
+	}
+	if !found {
+		return fmt.Errorf("原规则不存在，请刷新后重试")
+	}
+	if port == oldPort && protocol == oldProtocol {
+		return nil
+	}
+	if _, err = m.setLocked(ctx, port, protocol, true); err != nil {
+		return err
+	}
+	if _, err = m.setLocked(ctx, oldPort, oldProtocol, false); err != nil {
+		if _, rollback := m.setLocked(ctx, port, protocol, false); rollback != nil {
+			return fmt.Errorf("移除原规则失败: %v；回滚新规则失败: %v", err, rollback)
+		}
+		return fmt.Errorf("移除原规则失败，新规则已回滚: %w", err)
+	}
+	return nil
 }

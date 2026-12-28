@@ -63,11 +63,20 @@ func TestOutboundCreateThenRuntimeAndRollback(t *testing.T) {
 	if _, err = m.Set(ctx, "443", "tcp", true); err != nil {
 		t.Fatal(err)
 	}
+	if err = m.Edit(ctx, "443", "tcp", "465", "udp"); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Edit(ctx, "465", "udp", "25", "tcp"); err == nil {
+		t.Fatal("allowed overwriting existing rule")
+	}
 	if _, err = m.Set(ctx, "25", "tcp", false); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.runtime.Rules) != 1 || len(f.permanent.Rules) != 2 || f.permanent.Rules[0] != `rule source address="192.0.2.0/24" reject` {
 		t.Fatalf("unrelated rule changed: %+v %+v", f.runtime, f.permanent)
+	}
+	if f.runtime.Rules[0] != `rule port port="465" protocol="udp" reject` {
+		t.Fatalf("outbound edit missing: %v", f.runtime.Rules)
 	}
 }
 func TestOutboundRefusesForeignPolicyAndBadPort(t *testing.T) {

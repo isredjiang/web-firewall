@@ -3,7 +3,7 @@ import { computed, h, ref } from 'vue';
 import { NButton, NSpace, NTag } from 'naive-ui';
 import { requestV1 } from '@/service/request';
 
-interface Port { zone: string; port: string; protocol: string; runtime: boolean; permanent: boolean; group: string; description: string }
+interface Port { zone: string; port: string; protocol: string; runtime: boolean; permanent: boolean; group: string; description: string; action: 'allow' | 'reject' }
 interface Zones { zones: string[]; default: string }
 interface Ports { ports: Port[] }
 interface Groups { groups: string[] }
@@ -16,11 +16,16 @@ const groups = ref<string[]>([]);
 const groupName = ref('');
 const addPorts = ref('');
 const protocol = ref('tcp');
+const action = ref('allow');
 const groupForNew = ref('');
 const description = ref('');
 const showAdd = ref(false);
 const editing = ref<Port | null>(null);
 const editingDescription = ref('');
+const editingPort = ref('');
+const editingProtocol = ref('tcp');
+const editingAction = ref('allow');
+const editingGroup = ref('');
 const dragged = ref<Port | null>(null);
 const expanded = ref<string[]>(['__ungrouped__']);
 const zoneOptions = computed(() => zones.value.map(value => ({ label: value, value })));
@@ -68,21 +73,29 @@ async function dropOnGroup(name: string) {
   dragged.value = null;
   if (row && (row.group || '') !== name) await assign(row, name);
 }
-async function saveDescription() {
+async function saveEdit() {
   const row = editing.value;
   if (!row) return;
-  const { error } = await requestV1({ url: '/firewalld/ports/description', method: 'POST', data: { zone: row.zone, port: row.port, protocol: row.protocol, description: editingDescription.value } });
-  if (!error) { editing.value = null; await loadPorts(); }
+  const port = editingPort.value.trim();
+  if (!port || /[,，\s]/.test(port)) { window.$message?.warning('编辑时请填写一个端口或端口范围'); return; }
+  const item = { zone: row.zone, port, protocol: editingProtocol.value, action: editingAction.value };
+  const { error } = await requestV1({ url:'/firewalld/ports/edit', method:'POST', data:{ ...item, oldPort:row.port, oldProtocol:row.protocol, oldAction:row.action } });
+  if (error) { await loadPorts(); return; }
+  const group = await requestV1({ url:'/firewalld/groups/assign',method:'POST',data:{...item,group:editingGroup.value} });
+  const desc = await requestV1({ url:'/firewalld/ports/description',method:'POST',data:{...item,description:editingDescription.value} });
+  if (group.error || desc.error) window.$message?.error('规则已修改，但分组或备注保存失败，请刷新检查');
+  else window.$message?.success('规则已修改并重载');
+  editing.value = null; await loadPorts();
 }
 async function assign(row: Port, group: string) {
-  const { error } = await requestV1({ url: '/firewalld/groups/assign', method: 'POST', data: { zone: row.zone, port: row.port, protocol: row.protocol, group } });
+  const { error } = await requestV1({ url: '/firewalld/groups/assign', method: 'POST', data: { zone: row.zone, port: row.port, protocol: row.protocol, action:row.action, group } });
   if (!error) await loadPorts();
 }
 async function add() {
   const values = [...new Set(addPorts.value.split(/[,，\s]+/).map(v => v.trim()).filter(Boolean))];
   if (!values.length || !zone.value) { window.$message?.warning('请输入端口'); return; }
   for (const port of values) {
-    const item = { zone: zone.value, port, protocol: protocol.value };
+    const item = { zone: zone.value, port, protocol: protocol.value, action:action.value };
     const { error } = await requestV1({ url: '/firewalld/ports', method: 'POST', data: item });
     if (error) { window.$message?.error(`添加 ${port} 失败，已停止；之前添加的端口已保留`); await loadPorts(); return; }
     if (groupForNew.value) {
@@ -97,18 +110,19 @@ async function add() {
   addPorts.value = ''; description.value = ''; showAdd.value = false; await loadPorts(); window.$message?.success('端口已添加');
 }
 function remove(row: Port) {
-  window.$dialog?.warning({ title: '关闭端口', content: `确定从 ${row.zone} 区域的运行和永久配置中移除 ${row.port}/${row.protocol}？请确保不会中断远程连接。`, positiveText: '移除', negativeText: '取消', onPositiveClick: async () => {
-    const { error } = await requestV1({ url: '/firewalld/ports/delete', method: 'POST', data: { zone: row.zone, port: row.port, protocol: row.protocol } });
+  window.$dialog?.warning({ title: '删除规则', content: `确定从 ${row.zone} 区域移除 ${row.port}/${row.protocol} 的${row.action === 'reject' ? '阻止' : '允许'}规则？请确认不会影响远程连接。`, positiveText: '移除', negativeText: '取消', onPositiveClick: async () => {
+    const { error } = await requestV1({ url: '/firewalld/ports/delete', method: 'POST', data: { zone: row.zone, port: row.port, protocol: row.protocol, action:row.action } });
     if (!error) { await loadPorts(); window.$message?.success('端口已移除'); }
   } });
 }
 const columns = computed<any>(() => [
   { title: '端口', key: 'port', width: 160 },
   { title: '协议', key: 'protocol', width: 90 },
+  { title: '动作', key:'action', render:(row:Port) => h(NTag,{type:row.action==='reject'?'error':'success'},{default:()=>row.action==='reject'?'阻止':'允许'}) },
   { title: '备注', key: 'description', minWidth: 180, render: (row: Port) => row.description || '—' },
-  { title: '运行状态', key: 'runtime', render: (row: Port) => h(NTag, { type: row.runtime ? 'success' : 'warning' }, { default: () => row.runtime ? '已放行' : '未放行' }) },
+  { title: '运行配置', key: 'runtime', render: (row: Port) => h(NTag, { type: row.runtime ? 'success' : 'warning' }, { default: () => row.runtime ? '已加载' : '未加载' }) },
   { title: '永久配置', key: 'permanent', render: (row: Port) => h(NTag, { type: row.permanent ? 'success' : 'warning' }, { default: () => row.permanent ? '已保存' : '未保存' }) },
-  { title: '操作', key: 'action', render: (row: Port) => h(NSpace, null, { default: () => [h(NButton, { size: 'small', onClick: () => { editing.value = row; editingDescription.value = row.description || ''; } }, { default: () => '编辑备注' }), h(NButton, { size: 'small', type: 'error', secondary: true, onClick: () => remove(row) }, { default: () => '移除' })] }) }
+  { title: '操作', key: 'operations', render: (row: Port) => h(NSpace, null, { default: () => [h(NButton, { size: 'small', onClick: () => { editing.value = row; editingPort.value = row.port; editingProtocol.value = row.protocol; editingAction.value = row.action || 'allow'; editingGroup.value = row.group || ''; editingDescription.value = row.description || ''; } }, { default: () => '编辑' }), h(NButton, { size: 'small', type: 'error', secondary: true, onClick: () => remove(row) }, { default: () => '移除' })] }) }
 ]);
 initialize();
 </script>
@@ -116,7 +130,7 @@ initialize();
 <template>
   <div class="flex-col gap-16px">
     <NAlert type="info" title="宿主机 firewalld 入站端口">
-      此页面只管理选定区域的直接端口；服务、富规则和 Docker 规则不会显示或更改。分组仅用于整理，不改变防火墙规则。
+      此页面管理选定区域的直接允许端口和简单阻止端口；其他富规则、服务和 Docker 规则不会显示或更改。阻止通常针对新连接，既有连接可能继续。分组仅用于整理。
     </NAlert>
     <NAlert type="warning" title="原有防火墙规则仍可能生效">
       添加端口后会自动重载 firewalld，未保存的临时规则会丢失。其他规则仍可能阻止连接。
@@ -150,14 +164,22 @@ initialize();
       <NForm label-placement="top">
         <NFormItem label="协议"><NSelect v-model:value="protocol" :options="[{label:'TCP',value:'tcp'},{label:'UDP',value:'udp'}]" /></NFormItem>
         <NFormItem label="端口"><NInput v-model:value="addPorts" placeholder="例如 80,443,8080-8200" /></NFormItem>
+        <NFormItem label="动作"><NSelect v-model:value="action" :options="[{label:'允许',value:'allow'},{label:'阻止',value:'reject'}]" /></NFormItem>
         <NFormItem label="分组"><NSelect v-model:value="groupForNew" :options="groupOptions" /></NFormItem>
         <NFormItem label="备注"><NInput v-model:value="description" type="textarea" maxlength="500" show-count /></NFormItem>
       </NForm>
       <template #footer><NSpace justify="end"><NButton @click="showAdd = false">取消</NButton><NButton type="primary" @click="add">添加并保存</NButton></NSpace></template>
     </NModal>
-    <NModal :show="!!editing" preset="card" title="编辑备注" style="width: min(560px, 95vw)" @update:show="value => { if (!value) editing = null; }">
-      <NInput v-model:value="editingDescription" type="textarea" maxlength="500" show-count />
-      <template #footer><NSpace justify="end"><NButton @click="editing = null">取消</NButton><NButton type="primary" @click="saveDescription">保存</NButton></NSpace></template>
+    <NModal :show="!!editing" preset="card" title="编辑入站规则" style="width: min(560px, 95vw)" @update:show="value => { if (!value) editing = null; }">
+      <NAlert type="warning">保存时会替换旧规则并重载 firewalld。修改 SSH 或面板端口可能导致连接中断。</NAlert>
+      <NForm label-placement="top">
+        <NFormItem label="协议"><NSelect v-model:value="editingProtocol" :options="[{label:'TCP',value:'tcp'},{label:'UDP',value:'udp'}]" /></NFormItem>
+        <NFormItem label="端口"><NInput v-model:value="editingPort" /></NFormItem>
+        <NFormItem label="动作"><NSelect v-model:value="editingAction" :options="[{label:'允许',value:'allow'},{label:'阻止',value:'reject'}]" /></NFormItem>
+        <NFormItem label="分组"><NSelect v-model:value="editingGroup" :options="groupOptions" /></NFormItem>
+        <NFormItem label="备注"><NInput v-model:value="editingDescription" type="textarea" maxlength="500" show-count /></NFormItem>
+      </NForm>
+      <template #footer><NSpace justify="end"><NButton @click="editing = null">取消</NButton><NButton type="primary" @click="saveEdit">保存并重载</NButton></NSpace></template>
     </NModal>
   </div>
 </template>

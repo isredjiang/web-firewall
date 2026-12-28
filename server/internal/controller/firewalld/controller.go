@@ -56,11 +56,12 @@ type AddPortReq struct {
 	Zone     string `json:"zone" v:"required"`
 	Port     string `json:"port" v:"required"`
 	Protocol string `json:"protocol" v:"required"`
+	Action   string `json:"action"`
 }
 type AddPortRes struct{}
 
 func (c *Controller) AddPort(ctx context.Context, req *AddPortReq) (*AddPortRes, error) {
-	err := c.manager.Set(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol}, true)
+	err := c.manager.Set(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol, Action: req.Action}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -75,11 +76,12 @@ type DeletePortReq struct {
 	Zone     string `json:"zone" v:"required"`
 	Port     string `json:"port" v:"required"`
 	Protocol string `json:"protocol" v:"required"`
+	Action   string `json:"action"`
 }
 type DeletePortRes struct{}
 
 func (c *Controller) DeletePort(ctx context.Context, req *DeletePortReq) (*DeletePortRes, error) {
-	err := c.manager.Set(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol}, false)
+	err := c.manager.Set(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol, Action: req.Action}, false)
 	if err != nil {
 		return nil, err
 	}
@@ -133,11 +135,12 @@ type AssignReq struct {
 	Port     string `json:"port" v:"required"`
 	Protocol string `json:"protocol" v:"required"`
 	Group    string `json:"group"`
+	Action   string `json:"action"`
 }
 type AssignRes struct{}
 
 func (c *Controller) Assign(ctx context.Context, req *AssignReq) (*AssignRes, error) {
-	err := c.manager.Assign(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol}, req.Group)
+	err := c.manager.Assign(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol, Action: req.Action}, req.Group)
 	if err != nil {
 		return nil, err
 	}
@@ -150,15 +153,40 @@ type DescribeReq struct {
 	Port        string `json:"port" v:"required"`
 	Protocol    string `json:"protocol" v:"required"`
 	Description string `json:"description"`
+	Action      string `json:"action"`
 }
 type DescribeRes struct{}
 
 func (c *Controller) Describe(ctx context.Context, req *DescribeReq) (*DescribeRes, error) {
-	err := c.manager.Describe(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol}, req.Description)
+	err := c.manager.Describe(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol, Action: req.Action}, req.Description)
 	if err != nil {
 		return nil, err
 	}
 	return &DescribeRes{}, nil
+}
+
+type EditPortReq struct {
+	g.Meta      `path:"/ports/edit" method:"post" tags:"Firewalld"`
+	Zone        string `json:"zone" v:"required"`
+	OldPort     string `json:"oldPort" v:"required"`
+	OldProtocol string `json:"oldProtocol" v:"required"`
+	OldAction   string `json:"oldAction"`
+	Port        string `json:"port" v:"required"`
+	Protocol    string `json:"protocol" v:"required"`
+	Action      string `json:"action"`
+}
+type EditPortRes struct{}
+
+func (c *Controller) EditPort(ctx context.Context, req *EditPortReq) (*EditPortRes, error) {
+	old := firewalld.Port{Zone: req.Zone, Port: req.OldPort, Protocol: req.OldProtocol, Action: req.OldAction}
+	next := firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol, Action: req.Action}
+	if err := c.manager.Edit(ctx, old, next); err != nil {
+		return nil, err
+	}
+	if err := c.reload(ctx); err != nil {
+		return nil, fmt.Errorf("规则已修改，但重载未确认完成，请检查防火墙: %w", err)
+	}
+	return &EditPortRes{}, nil
 }
 
 type OutboundReq struct {
@@ -212,6 +240,25 @@ func (c *Controller) DeleteOutbound(ctx context.Context, req *DeleteOutboundReq)
 		return nil, err
 	}
 	return &DeleteOutboundRes{PendingReload: pending}, nil
+}
+
+type EditOutboundReq struct {
+	g.Meta      `path:"/outbound/edit" method:"post" tags:"Firewalld"`
+	OldPort     string `json:"oldPort" v:"required"`
+	OldProtocol string `json:"oldProtocol" v:"required"`
+	Port        string `json:"port" v:"required"`
+	Protocol    string `json:"protocol" v:"required"`
+}
+type EditOutboundRes struct{}
+
+func (c *Controller) EditOutbound(ctx context.Context, req *EditOutboundReq) (*EditOutboundRes, error) {
+	if err := c.outbound.Edit(ctx, req.OldPort, req.OldProtocol, req.Port, req.Protocol); err != nil {
+		return nil, err
+	}
+	if err := c.reload(ctx); err != nil {
+		return nil, fmt.Errorf("出站规则已修改，但重载未确认完成，请检查防火墙: %w", err)
+	}
+	return &EditOutboundRes{}, nil
 }
 
 type ReloadReq struct {

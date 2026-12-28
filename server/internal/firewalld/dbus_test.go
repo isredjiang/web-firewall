@@ -50,6 +50,31 @@ func TestDBusProtocol(t *testing.T) {
 				t.Fatal(path, args)
 			}
 			return nil, nil
+		case service + ".zone.getRichRules":
+			if !reflect.DeepEqual(args, []interface{}{"public"}) {
+				t.Fatal(args)
+			}
+			return []interface{}{[]string{`rule port port="85" protocol="tcp" reject`}}, nil
+		case service + ".config.zone.getRichRules":
+			if path != zonePath {
+				t.Fatal(path)
+			}
+			return []interface{}{[]string{`rule port port="85" protocol="tcp" reject`}}, nil
+		case service + ".zone.addRichRule":
+			if !reflect.DeepEqual(args, []interface{}{"public", `rule port port="85" protocol="tcp" reject`, int32(0)}) {
+				t.Fatal(args)
+			}
+			return []interface{}{"public"}, nil
+		case service + ".zone.removeRichRule":
+			if !reflect.DeepEqual(args, []interface{}{"public", `rule port port="85" protocol="tcp" reject`}) {
+				t.Fatal(args)
+			}
+			return []interface{}{"public"}, nil
+		case service + ".config.zone.addRichRule", service + ".config.zone.removeRichRule":
+			if path != zonePath || !reflect.DeepEqual(args, []interface{}{`rule port port="85" protocol="tcp" reject`}) {
+				t.Fatal(path, args)
+			}
+			return nil, nil
 		}
 		return nil, fmt.Errorf("unexpected method %s", method)
 	}}
@@ -67,8 +92,17 @@ func TestDBusProtocol(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		rules, err := d.RichRules(ctx, "public", permanent)
+		if err != nil || len(rules) != 1 {
+			t.Fatal(rules, err)
+		}
+		for _, add := range []bool{true, false} {
+			if err = d.ChangeRich(ctx, "public", rules[0], permanent, add); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	if len(calls) != 11 {
+	if len(calls) != 20 {
 		t.Fatalf("unexpected call count %d: %v", len(calls), calls)
 	}
 }
