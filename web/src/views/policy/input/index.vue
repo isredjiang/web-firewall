@@ -1,6 +1,6 @@
 <script setup lang="tsx">
 import { computed, h, ref } from 'vue';
-import { NButton, NSpace, NTag } from 'naive-ui';
+import { NButton, NSpace, NSwitch, NTag } from 'naive-ui';
 import { requestV1 } from '@/service/request';
 
 interface Port { zone: string; port: string; protocol: string; runtime: boolean; permanent: boolean; group: string; description: string; action: 'allow' | 'reject' }
@@ -28,6 +28,7 @@ const editingAction = ref('allow');
 const editingGroup = ref('');
 const dragged = ref<Port | null>(null);
 const expanded = ref<string[]>(['__ungrouped__']);
+const switching = ref<Record<string, boolean>>({});
 const zoneOptions = computed(() => zones.value.map(value => ({ label: value, value })));
 const groupOptions = computed(() => [{ label: '未分组', value: '' }, ...groups.value.map(value => ({ label: value, value }))]);
 const displayedGroups = computed(() => [{ id: '__ungrouped__', name: '', label: '未分组' }, ...groups.value.map(name => ({ id: `group:${name}`, name, label: name }))]);
@@ -87,9 +88,51 @@ async function saveEdit() {
   else window.$message?.success('规则已修改并重载');
   editing.value = null; await loadPorts();
 }
+function confirmEdit() {
+  const row = editing.value;
+  if (!row) return;
+  const port = editingPort.value.trim();
+  const changesRule = port !== row.port || editingProtocol.value !== row.protocol || editingAction.value !== row.action;
+  const touchesManagement = (row.protocol === 'tcp' && (includesPort(row.port, 22) || includesPort(row.port, 8000))) ||
+    (editingProtocol.value === 'tcp' && (includesPort(port, 22) || includesPort(port, 8000)));
+  if (changesRule && touchesManagement) {
+    window.$dialog?.warning({ title: '确认修改规则', content: '规则可能涉及 SSH 或面板端口，修改后可能断开连接。保存后会重载 firewalld。', positiveText: '确认保存', negativeText: '取消', onPositiveClick: saveEdit });
+    return;
+  }
+  void saveEdit();
+}
 async function assign(row: Port, group: string) {
   const { error } = await requestV1({ url: '/firewalld/groups/assign', method: 'POST', data: { zone: row.zone, port: row.port, protocol: row.protocol, action:row.action, group } });
   if (!error) await loadPorts();
+}
+function ruleId(row: Port) { return `${row.zone}/${row.protocol}/${row.port}`; }
+function includesPort(range: string, target: number) {
+  const [start, end] = range.split('-').map(Number);
+  return Number.isInteger(start) && target >= start && target <= (end ?? start);
+}
+async function applyAction(row: Port, nextAction: 'allow' | 'reject') {
+  const id = ruleId(row);
+  if (switching.value[id] || nextAction === row.action) return;
+  switching.value = { ...switching.value, [id]: true };
+  try {
+    const { error } = await requestV1({ url: '/firewalld/ports/edit', method: 'POST', data: {
+      zone: row.zone, oldPort: row.port, oldProtocol: row.protocol, oldAction: row.action,
+      port: row.port, protocol: row.protocol, action: nextAction
+    } });
+    if (error) window.$message?.error('切换未完成或重载未确认，请检查规则状态');
+    else window.$message?.success(`已切换为${nextAction === 'allow' ? '允许' : '拒绝'}`);
+    await loadPorts();
+  } finally {
+    const next = { ...switching.value }; delete next[id]; switching.value = next;
+  }
+}
+function toggleAction(row: Port, enabled: boolean) {
+  const nextAction = enabled ? 'allow' : 'reject';
+  if (nextAction === 'reject' && row.protocol === 'tcp' && (includesPort(row.port, 22) || includesPort(row.port, 8000))) {
+    window.$dialog?.warning({ title: '确认拒绝连接', content: `端口 ${row.port} 可能包含 SSH 或面板端口，切换后可能断开连接。规则保存后会重载 firewalld。`, positiveText: '确认拒绝', negativeText: '取消', onPositiveClick: () => applyAction(row, nextAction) });
+    return;
+  }
+  void applyAction(row, nextAction);
 }
 async function add() {
   const values = [...new Set(addPorts.value.split(/[,，\s]+/).map(v => v.trim()).filter(Boolean))];
@@ -109,6 +152,15 @@ async function add() {
   }
   addPorts.value = ''; description.value = ''; showAdd.value = false; await loadPorts(); window.$message?.success('端口已添加');
 }
+function confirmAdd() {
+  const values = addPorts.value.split(/[,，\s]+/).map(value => value.trim()).filter(Boolean);
+  const touchesManagement = protocol.value === 'tcp' && action.value === 'reject' && values.some(value => includesPort(value, 22) || includesPort(value, 8000));
+  if (touchesManagement) {
+    window.$dialog?.warning({ title: '确认添加拒绝规则', content: '所选端口可能包含 SSH 或面板端口，添加后可能断开连接。规则保存后会重载 firewalld。', positiveText: '确认添加', negativeText: '取消', onPositiveClick: add });
+    return;
+  }
+  void add();
+}
 function remove(row: Port) {
   window.$dialog?.warning({ title: '删除规则', content: `确定从 ${row.zone} 区域移除 ${row.port}/${row.protocol} 的${row.action === 'reject' ? '阻止' : '允许'}规则？请确认不会影响远程连接。`, positiveText: '移除', negativeText: '取消', onPositiveClick: async () => {
     const { error } = await requestV1({ url: '/firewalld/ports/delete', method: 'POST', data: { zone: row.zone, port: row.port, protocol: row.protocol, action:row.action } });
@@ -118,7 +170,7 @@ function remove(row: Port) {
 const columns = computed<any>(() => [
   { title: '端口', key: 'port', width: 160 },
   { title: '协议', key: 'protocol', width: 90 },
-  { title: '动作', key:'action', render:(row:Port) => h(NTag,{type:row.action==='reject'?'error':'success'},{default:()=>row.action==='reject'?'阻止':'允许'}) },
+  { title: '动作', key:'action', render:(row:Port) => h(NSwitch, { value: row.action !== 'reject', loading: Boolean(switching.value[ruleId(row)]), disabled: Object.values(switching.value).some(Boolean), 'aria-label': `${row.port}/${row.protocol} 的允许或拒绝状态`, 'onUpdate:value': (value:boolean) => toggleAction(row,value) }, { checked: () => '允许', unchecked: () => '拒绝' }) },
   { title: '备注', key: 'description', minWidth: 180, render: (row: Port) => row.description || '—' },
   { title: '运行配置', key: 'runtime', render: (row: Port) => h(NTag, { type: row.runtime ? 'success' : 'warning' }, { default: () => row.runtime ? '已加载' : '未加载' }) },
   { title: '永久配置', key: 'permanent', render: (row: Port) => h(NTag, { type: row.permanent ? 'success' : 'warning' }, { default: () => row.permanent ? '已保存' : '未保存' }) },
@@ -129,13 +181,13 @@ initialize();
 
 <template>
   <div class="flex-col gap-16px">
-    <NAlert type="info" title="宿主机 firewalld 入站端口">
-      此页面管理选定区域的直接允许端口和简单阻止端口；其他富规则、服务和 Docker 规则不会显示或更改。阻止通常针对新连接，既有连接可能继续。分组仅用于整理。
-    </NAlert>
-    <NAlert type="warning" title="原有防火墙规则仍可能生效">
-      添加端口后会自动重载 firewalld，未保存的临时规则会丢失。其他规则仍可能阻止连接。
-    </NAlert>
     <NCard title="区域与分组">
+      <template #header-extra>
+        <NPopover trigger="click" placement="bottom-end">
+          <template #trigger><NButton text type="primary">规则说明</NButton></template>
+          <div class="rule-help">管理当前区域的直接允许端口和简单拒绝规则。其他服务、富规则及 Docker 规则可能影响结果；拒绝通常只针对新连接。<br />新增、编辑或切换动作后会重载 firewalld，未保存的临时规则会丢失。</div>
+        </NPopover>
+      </template>
       <NSpace align="center" wrap>
         <span>区域</span><NSelect v-model:value="zone" :options="zoneOptions" style="width: 160px" @update:value="loadPorts" />
         <NInput v-model:value="groupName" placeholder="新分组名称" style="width: 180px" @keyup.enter="createGroup" />
@@ -164,26 +216,26 @@ initialize();
       <NForm label-placement="top">
         <NFormItem label="协议"><NSelect v-model:value="protocol" :options="[{label:'TCP',value:'tcp'},{label:'UDP',value:'udp'}]" /></NFormItem>
         <NFormItem label="端口"><NInput v-model:value="addPorts" placeholder="例如 80,443,8080-8200" /></NFormItem>
-        <NFormItem label="动作"><NSelect v-model:value="action" :options="[{label:'允许',value:'allow'},{label:'阻止',value:'reject'}]" /></NFormItem>
+        <NFormItem label="动作"><NRadioGroup v-model:value="action"><NSpace><NRadio value="allow">允许</NRadio><NRadio value="reject">拒绝</NRadio></NSpace></NRadioGroup></NFormItem>
         <NFormItem label="分组"><NSelect v-model:value="groupForNew" :options="groupOptions" /></NFormItem>
         <NFormItem label="备注"><NInput v-model:value="description" type="textarea" maxlength="500" show-count /></NFormItem>
       </NForm>
-      <template #footer><NSpace justify="end"><NButton @click="showAdd = false">取消</NButton><NButton type="primary" @click="add">添加并保存</NButton></NSpace></template>
+      <template #footer><NSpace justify="end"><NButton @click="showAdd = false">取消</NButton><NButton type="primary" @click="confirmAdd">添加并保存</NButton></NSpace></template>
     </NModal>
     <NModal :show="!!editing" preset="card" title="编辑入站规则" style="width: min(560px, 95vw)" @update:show="value => { if (!value) editing = null; }">
-      <NAlert type="warning">保存时会替换旧规则并重载 firewalld。修改 SSH 或面板端口可能导致连接中断。</NAlert>
       <NForm label-placement="top">
         <NFormItem label="协议"><NSelect v-model:value="editingProtocol" :options="[{label:'TCP',value:'tcp'},{label:'UDP',value:'udp'}]" /></NFormItem>
         <NFormItem label="端口"><NInput v-model:value="editingPort" /></NFormItem>
-        <NFormItem label="动作"><NSelect v-model:value="editingAction" :options="[{label:'允许',value:'allow'},{label:'阻止',value:'reject'}]" /></NFormItem>
+        <NFormItem label="动作"><NRadioGroup v-model:value="editingAction"><NSpace><NRadio value="allow">允许</NRadio><NRadio value="reject">拒绝</NRadio></NSpace></NRadioGroup></NFormItem>
         <NFormItem label="分组"><NSelect v-model:value="editingGroup" :options="groupOptions" /></NFormItem>
         <NFormItem label="备注"><NInput v-model:value="editingDescription" type="textarea" maxlength="500" show-count /></NFormItem>
       </NForm>
-      <template #footer><NSpace justify="end"><NButton @click="editing = null">取消</NButton><NButton type="primary" @click="saveEdit">保存并重载</NButton></NSpace></template>
+      <template #footer><NSpace justify="end"><NButton @click="editing = null">取消</NButton><NButton type="primary" @click="confirmEdit">保存并重载</NButton></NSpace></template>
     </NModal>
   </div>
 </template>
 
 <style scoped>
 .group-heading { min-width: 240px; padding: 6px; }
+.rule-help { max-width: 320px; line-height: 1.7; }
 </style>

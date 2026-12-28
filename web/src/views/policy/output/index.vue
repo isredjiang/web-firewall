@@ -44,15 +44,9 @@ refresh();
 
 <template>
   <div class="flex-col gap-16px">
-    <NAlert type="info" title="宿主机出站策略">
-      本页面拒绝宿主机访问指定的目标端口，未匹配时本策略继续交给其他 firewalld 策略处理；其他策略仍可能阻止出站。Docker bridge 容器流量通常走转发链，不一定受此规则控制。
-    </NAlert>
-    <NAlert type="warning" title="添加后自动重载 firewalld">
-      重载会丢失未保存的 firewalld 临时规则。请先确认现有连接和临时规则；面板不会清空 Docker 或其他工具的规则表。
-    </NAlert>
     <NAlert v-if="pending" type="warning">永久策略已保存，但尚未在运行配置生效。请检查 firewalld 状态并手动重载。</NAlert>
     <NCard title="出站拒绝规则">
-      <template #header-extra><NSpace><NButton @click="refresh">刷新</NButton><NButton type="primary" @click="editing = null; port = ''; protocol = 'tcp'; showAdd = true">新增拒绝</NButton></NSpace></template>
+      <template #header-extra><NSpace><NPopover trigger="click" placement="bottom-end"><template #trigger><NButton text type="primary">规则说明</NButton></template><div style="max-width: 320px; line-height: 1.7">本页面只拒绝宿主机访问指定目标端口；其他策略仍可能阻止出站，Docker bridge 流量不一定受此规则控制。<br />添加或编辑会重载 firewalld，未保存的临时规则会丢失。</div></NPopover><NButton @click="refresh">刷新</NButton><NButton type="primary" @click="editing = null; port = ''; protocol = 'tcp'; showAdd = true">新增拒绝</NButton></NSpace></template>
       <NDataTable :columns="columns" :data="rules" :loading="loading" />
     </NCard>
     <NModal v-model:show="showAdd" preset="card" :title="editing ? '编辑出站拒绝' : '新增出站拒绝'" style="width: min(560px, 95vw)">

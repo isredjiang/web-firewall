@@ -302,3 +302,48 @@ func TestEditRollsBackNewRuleWhenOldRemovalFails(t *testing.T) {
 		t.Fatalf("original not preserved: %#v %#v", f.runtime, f.permanent)
 	}
 }
+
+func TestToggleAllowRejectOnSamePortPreservesMetadata(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	g := NewGroups(filepath.Join(t.TempDir(), "groups.json"))
+	m := NewManager(f, g)
+	allowed := Port{Zone: "public", Port: "8080", Protocol: "tcp", Action: "allow"}
+	rejected := Port{Zone: "public", Port: "8080", Protocol: "tcp", Action: "reject"}
+	if err := m.Set(ctx, allowed, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Add("应用"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Assign(ctx, allowed, "应用"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Describe(ctx, allowed, "管理页面"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Edit(ctx, allowed, rejected); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(ctx, "public")
+	if err != nil || len(list) != 1 || list[0].Action != "reject" || list[0].Group != "应用" || list[0].Description != "管理页面" || !list[0].Runtime || !list[0].Permanent {
+		t.Fatalf("reject toggle failed: %+v %v", list, err)
+	}
+	if err := m.Edit(ctx, rejected, allowed); err != nil {
+		t.Fatal(err)
+	}
+	list, err = m.List(ctx, "public")
+	if err != nil || len(list) != 1 || list[0].Action != "allow" || list[0].Group != "应用" || list[0].Description != "管理页面" || !list[0].Runtime || !list[0].Permanent {
+		t.Fatalf("allow toggle failed: %+v %v", list, err)
+	}
+	if err := m.Set(ctx, rejected, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Edit(ctx, allowed, rejected); err == nil {
+		t.Fatal("must not overwrite existing reject rule")
+	}
+	list, err = m.List(ctx, "public")
+	if err != nil || len(list) != 2 {
+		t.Fatalf("conflicting rules changed: %+v %v", list, err)
+	}
+}

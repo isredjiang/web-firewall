@@ -200,4 +200,12 @@ func TestHTTPPortAndGroupFlow(t *testing.T) {
 	if reloads != 6 || len(f.runtimeRich["public"]) != 0 || f.runtime["public/udp/87"].Port != "87" {
 		t.Fatal("rule was not edited and reloaded")
 	}
+	call("POST", "/ports/edit", `{"zone":"public","oldPort":"80","oldProtocol":"tcp","oldAction":"allow","port":"80","protocol":"tcp","action":"reject"}`)
+	if reloads != 7 || len(f.runtimeRich["public"]) != 1 || f.runtime["public/tcp/80"].Port != "" {
+		t.Fatal("same-port switch to reject failed")
+	}
+	call("POST", "/ports/edit", `{"zone":"public","oldPort":"80","oldProtocol":"tcp","oldAction":"reject","port":"80","protocol":"tcp","action":"allow"}`)
+	if reloads != 8 || len(f.runtimeRich["public"]) != 0 || f.runtime["public/tcp/80"].Port != "80" {
+		t.Fatal("same-port switch to allow failed")
+	}
 }
