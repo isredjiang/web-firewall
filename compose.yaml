@@ -1,6 +1,6 @@
 services:
   web-firewall:
-    image: ${IMAGE_NAME:-ghcr.io/isredjiang/web-firewall:firewalld-0.01}
+    image: ${IMAGE_NAME:-ghcr.io/isredjiang/web-firewall:firewalld-0.02}
     build:
       context: .
       dockerfile: server/manifest/docker/Dockerfile

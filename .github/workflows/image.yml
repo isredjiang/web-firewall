@@ -2,7 +2,7 @@ name: Publish container image
 
 on:
   push:
-    branches: [main, firewalld-0.01]
+    branches: [main, firewalld-0.01, firewalld-0.02]
     tags: ['v*']
   workflow_dispatch:
 
@@ -33,7 +33,7 @@ jobs:
         run: |
           repository="${GITHUB_REPOSITORY,,}"
           tag=latest
-          if [[ "$GITHUB_REF_NAME" == "firewalld-0.01" ]]; then tag=firewalld-0.01; fi
+          if [[ "$GITHUB_REF_NAME" == firewalld-* ]]; then tag="$GITHUB_REF_NAME"; fi
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then tag="$GITHUB_REF_NAME"; fi
           export IMAGE_NAME="ghcr.io/${repository}:${tag}"
           docker compose build

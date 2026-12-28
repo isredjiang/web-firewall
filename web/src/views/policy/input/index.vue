@@ -27,12 +27,19 @@ const editingProtocol = ref('tcp');
 const editingAction = ref('allow');
 const editingGroup = ref('');
 const dragged = ref<Port | null>(null);
-const expanded = ref<string[]>(['__ungrouped__']);
+const selectedGroup = ref('__all__');
+const search = ref('');
+const sidebarCollapsed = ref(false);
 const switching = ref<Record<string, boolean>>({});
 const zoneOptions = computed(() => zones.value.map(value => ({ label: value, value })));
 const groupOptions = computed(() => [{ label: '未分组', value: '' }, ...groups.value.map(value => ({ label: value, value }))]);
 const displayedGroups = computed(() => [{ id: '__ungrouped__', name: '', label: '未分组' }, ...groups.value.map(name => ({ id: `group:${name}`, name, label: name }))]);
-function groupPorts(name: string) { return ports.value.filter(p => (p.group || '') === name).slice().sort((a, b) => Number(a.port.split('-')[0]) - Number(b.port.split('-')[0]) || a.port.localeCompare(b.port) || a.protocol.localeCompare(b.protocol)); }
+function groupPorts(name: string) { return ports.value.filter(p => (p.group || '') === name); }
+const visiblePorts = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  return ports.value.filter(p => (selectedGroup.value === '__all__' || (p.group || '') === selectedGroup.value) && (!query || p.port.toLowerCase().includes(query) || (p.description || '').toLowerCase().includes(query))).slice().sort((a, b) => Number(a.port.split('-')[0]) - Number(b.port.split('-')[0]) || a.port.localeCompare(b.port) || a.protocol.localeCompare(b.protocol));
+});
+const selectedTitle = computed(() => selectedGroup.value === '__all__' ? '全部规则' : selectedGroup.value || '未分组');
 
 async function loadGroups() {
   const { data, error } = await requestV1<Groups>({ url: '/firewalld/groups', method: 'GET' });
@@ -63,7 +70,7 @@ async function createGroup() {
 function deleteGroup(name: string) {
   window.$dialog?.warning({ title: '删除分组', content: `删除“${name}”后，其中端口变为未分组，防火墙规则不会删除。`, positiveText: '删除分组', negativeText: '取消', onPositiveClick: async () => {
     const { error } = await requestV1({ url: '/firewalld/groups/delete', method: 'POST', data: { name } });
-    if (!error) { await Promise.all([loadGroups(), loadPorts()]); }
+    if (!error) { if (selectedGroup.value === name) selectedGroup.value = '__all__'; await Promise.all([loadGroups(), loadPorts()]); }
   } });
 }
 function rowProps(row: Port) {
@@ -181,37 +188,28 @@ initialize();
 
 <template>
   <div class="flex-col gap-16px">
-    <NCard title="区域与分组">
-      <template #header-extra>
-        <NPopover trigger="click" placement="bottom-end">
-          <template #trigger><NButton text type="primary">规则说明</NButton></template>
-          <div class="rule-help">管理当前区域的直接允许端口和简单拒绝规则。其他服务、富规则及 Docker 规则可能影响结果；拒绝通常只针对新连接。<br />新增、编辑或切换动作后会重载 firewalld，未保存的临时规则会丢失。</div>
-        </NPopover>
-      </template>
-      <NSpace align="center" wrap>
-        <span>区域</span><NSelect v-model:value="zone" :options="zoneOptions" style="width: 160px" @update:value="loadPorts" />
-        <NInput v-model:value="groupName" placeholder="新分组名称" style="width: 180px" @keyup.enter="createGroup" />
-        <NButton @click="createGroup">创建分组</NButton>
-        <NButton @click="initialize">刷新</NButton>
-        <NButton type="primary" @click="showAdd = true">新增端口</NButton>
-      </NSpace>
-    </NCard>
-    <NCard title="入站端口">
-      <p>拖动端口行到分组标题可移动分组；分组仅用于整理。</p>
-      <NCollapse v-model:expanded-names="expanded">
-        <NCollapseItem v-for="group in displayedGroups" :key="group.id" :name="group.id">
-          <template #header>
-            <div class="group-heading" @dragover.prevent @drop.prevent="dropOnGroup(group.name)">
-              {{ group.label }} <NTag size="small">{{ groupPorts(group.name).length }}</NTag>
-            </div>
-          </template>
-          <template v-if="group.name" #header-extra><NButton size="tiny" @click.stop="deleteGroup(group.name)">删除分组</NButton></template>
-          <div @dragover.prevent @drop.prevent="dropOnGroup(group.name)">
-            <NDataTable :columns="columns" :data="groupPorts(group.name)" :loading="loading" :row-props="rowProps" />
-          </div>
-        </NCollapseItem>
-      </NCollapse>
-    </NCard>
+    <div class="policy-layout">
+      <aside v-if="!sidebarCollapsed" class="policy-sidebar">
+        <div class="sidebar-title">入站策略</div>
+        <div class="zone-select"><span>区域</span><NSelect v-model:value="zone" :options="zoneOptions" @update:value="loadPorts" /></div>
+        <button class="group-item" :class="{ active: selectedGroup === '__all__' }" @click="selectedGroup = '__all__'">全部规则 <span>{{ ports.length }}</span></button>
+        <button v-for="group in displayedGroups" :key="group.id" class="group-item" :class="{ active: selectedGroup === group.name }" @click="selectedGroup = group.name" @dragover.prevent @drop.prevent="dropOnGroup(group.name)">
+          <span class="group-name">{{ group.label }}</span><span>{{ groupPorts(group.name).length }}</span>
+        </button>
+        <div class="create-group"><NInput v-model:value="groupName" placeholder="新分组名称" @keyup.enter="createGroup" /><NButton @click="createGroup">创建</NButton></div>
+      </aside>
+      <main class="policy-content">
+        <div class="content-header">
+          <NSpace align="center"><NButton @click="sidebarCollapsed = !sidebarCollapsed">{{ sidebarCollapsed ? '显示分组' : '收起分组' }}</NButton><strong>{{ selectedTitle }}</strong><NButton v-if="selectedGroup !== '__all__' && selectedGroup !== ''" size="small" @click="deleteGroup(selectedGroup)">删除分组</NButton></NSpace>
+          <NSpace align="center" wrap>
+            <NInput v-model:value="search" clearable placeholder="搜索端口或备注" style="width: 200px" />
+            <NPopover trigger="click" placement="bottom-end"><template #trigger><NButton text type="primary">规则说明</NButton></template><div class="rule-help">管理当前区域的直接允许端口和简单拒绝规则。其他服务、富规则及 Docker 规则可能影响结果；拒绝通常只针对新连接。<br />新增、编辑或切换动作后会重载 firewalld，未保存的临时规则会丢失。拖动规则到左侧分组可移动分组。</div></NPopover>
+            <NButton @click="initialize">刷新</NButton><NButton type="primary" @click="groupForNew = selectedGroup === '__all__' ? '' : selectedGroup; showAdd = true">新增端口</NButton>
+          </NSpace>
+        </div>
+        <NDataTable :columns="columns" :data="visiblePorts" :loading="loading" :row-props="rowProps" :scroll-x="900" />
+      </main>
+    </div>
     <NModal v-model:show="showAdd" preset="card" title="新增入站端口" style="width: min(560px, 95vw)">
       <NForm label-placement="top">
         <NFormItem label="协议"><NSelect v-model:value="protocol" :options="[{label:'TCP',value:'tcp'},{label:'UDP',value:'udp'}]" /></NFormItem>
@@ -236,6 +234,17 @@ initialize();
 </template>
 
 <style scoped>
-.group-heading { min-width: 240px; padding: 6px; }
+.policy-layout { display: flex; min-height: 70vh; background: var(--card-color, #fff); }
+.policy-sidebar { width: 240px; flex: 0 0 240px; padding: 16px; border-right: 1px solid #e5e7eb; }
+.sidebar-title { font-weight: 600; margin-bottom: 20px; }
+.zone-select { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.zone-select > span { white-space: nowrap; }
+.group-item { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 5px; background: transparent; color: inherit; text-align: left; padding: 11px 10px; cursor: pointer; }
+.group-item.active { background: rgba(99, 102, 241, .12); color: #6366f1; }
+.group-name { overflow-wrap: anywhere; }
+.create-group { display: flex; gap: 6px; margin-top: 16px; }
+.policy-content { flex: 1; min-width: 0; padding: 16px; }
+.content-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+@media (max-width: 700px) { .policy-layout { flex-direction: column; } .policy-sidebar { width: 100%; flex-basis: auto; border-right: 0; border-bottom: 1px solid #e5e7eb; } }
 .rule-help { max-width: 320px; line-height: 1.7; }
 </style>
