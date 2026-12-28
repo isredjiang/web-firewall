@@ -16,6 +16,10 @@ type dbusCall func(context.Context, dbus.ObjectPath, string, ...interface{}) ([]
 type DBus struct{ call dbusCall }
 
 func NewDBus() *DBus { return &DBus{call: systemCall} }
+func (d *DBus) Reload(ctx context.Context) error {
+	_, err := d.call(ctx, rootPath, service+".reload")
+	return err
+}
 func systemCall(ctx context.Context, path dbus.ObjectPath, method string, args ...interface{}) ([]interface{}, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -112,5 +116,97 @@ func (d *DBus) Change(ctx context.Context, p Port, permanent, add bool) error {
 		return err
 	}
 	_, err := d.call(ctx, rootPath, service+".zone."+method, p.Zone, p.Port, p.Protocol)
+	return err
+}
+
+func (d *DBus) policyPath(ctx context.Context) (dbus.ObjectPath, error) {
+	body, err := d.call(ctx, configPath, service+".config.getPolicyByName", outboundPolicyName)
+	if err != nil {
+		return "", err
+	}
+	var path dbus.ObjectPath
+	err = dbus.Store(body, &path)
+	return path, err
+}
+func (d *DBus) ReadPolicy(ctx context.Context, permanent bool) (PolicyState, error) {
+	state := PolicyState{}
+	path, listMethod := rootPath, service+".policy.getPolicies"
+	if permanent {
+		path, listMethod = configPath, service+".config.getPolicyNames"
+	}
+	body, err := d.call(ctx, path, listMethod)
+	if err != nil {
+		return state, err
+	}
+	var names []string
+	if err = dbus.Store(body, &names); err != nil {
+		return state, err
+	}
+	for _, name := range names {
+		if name == outboundPolicyName {
+			state.Exists = true
+			break
+		}
+	}
+	if !state.Exists {
+		return state, nil
+	}
+	var settings map[string]dbus.Variant
+	if permanent {
+		path, err = d.policyPath(ctx)
+		if err != nil {
+			return state, err
+		}
+		body, err = d.call(ctx, path, service+".config.policy.getSettings")
+	} else {
+		body, err = d.call(ctx, rootPath, service+".policy.getPolicySettings", outboundPolicyName)
+	}
+	if err != nil {
+		return state, err
+	}
+	if err = dbus.Store(body, &settings); err != nil {
+		return state, err
+	}
+	readStrings := func(name string) ([]string, error) {
+		value, ok := settings[name]
+		if !ok {
+			return nil, nil
+		}
+		result, ok := value.Value().([]string)
+		if !ok {
+			return nil, fmt.Errorf("firewalld 策略字段 %s 类型无效", name)
+		}
+		return result, nil
+	}
+	if state.Ingress, err = readStrings("ingress_zones"); err != nil {
+		return state, err
+	}
+	if state.Egress, err = readStrings("egress_zones"); err != nil {
+		return state, err
+	}
+	if state.Rules, err = readStrings("rich_rules"); err != nil {
+		return state, err
+	}
+	if value, ok := settings["target"]; ok {
+		state.Target, _ = value.Value().(string)
+	}
+	return state, nil
+}
+func (d *DBus) CreatePolicy(ctx context.Context, rules []string) error {
+	settings := map[string]dbus.Variant{"ingress_zones": dbus.MakeVariant([]string{"HOST"}), "egress_zones": dbus.MakeVariant([]string{"ANY"}), "target": dbus.MakeVariant("CONTINUE"), "priority": dbus.MakeVariant(int32(-1)), "rich_rules": dbus.MakeVariant(rules)}
+	_, err := d.call(ctx, configPath, service+".config.addPolicy", outboundPolicyName, settings)
+	return err
+}
+func (d *DBus) WritePolicyRules(ctx context.Context, permanent bool, rules []string) error {
+	settings := map[string]dbus.Variant{"rich_rules": dbus.MakeVariant(rules)}
+	if permanent {
+		path, err := d.policyPath(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = d.call(ctx, path, service+".config.policy.update", settings)
+		return err
+	}
+	_, err := d.call(ctx, rootPath, service+".policy.setPolicySettings", outboundPolicyName, settings)
 	return err
 }

@@ -10,6 +10,7 @@ const { formRef, validate } = useNaiveForm();
 const message = useMessage();
 
 const formValue = ref({
+  loginname: '',
   username: '',
   mobile: '',
   email: '',
@@ -32,6 +33,7 @@ async function initData() {
   authenticate.email = data.email;
   authenticate.message = data.message;
   formValue.value = {
+    loginname: data.user?.loginname,
     username: data.user?.username,
     mobile: data.user?.mobile,
     email: data.user?.email,
@@ -45,7 +47,7 @@ initData();
 async function formSubmit() {
   await validate();
   loading.value = true;
-  const { error } = await PublicSetPersonProfile(formValue.value);
+  const { error } = await PublicSetPersonProfile({ ...formValue.value, phone: formValue.value.mobile });
   loading.value = false;
   if (error) {
     return;
@@ -68,6 +70,7 @@ const rules = computed(() => {
   }
 
   return {
+    loginname: createRequiredRule('请输入登录账号'),
     username: createRequiredRule($t('form.userName.required')),
     mobile: phoneReq,
     email: emailReq
@@ -101,6 +104,9 @@ const secondOptions = computed(() => {
       <NGridItem>
         <NSpin :show="loading">
           <NForm ref="formRef" :label-width="80" :model="formValue" :rules="rules">
+            <NFormItem label="登录账号" path="loginname">
+              <NInput v-model:value="formValue.loginname" placeholder="支持邮箱格式，例如 name@example.com" />
+            </NFormItem>
             <NFormItem :label="$t('page.userSetting.username')" path="username">
               <NInput v-model:value="formValue.username" />
             </NFormItem>

@@ -72,3 +72,71 @@ func TestDBusProtocol(t *testing.T) {
 		t.Fatalf("unexpected call count %d: %v", len(calls), calls)
 	}
 }
+
+func TestOutboundDBusProtocol(t *testing.T) {
+	ctx := context.Background()
+	policyPath := dbus.ObjectPath("/org/fedoraproject/FirewallD1/config/policy/1")
+	settings := map[string]dbus.Variant{"ingress_zones": dbus.MakeVariant([]string{"HOST"}), "egress_zones": dbus.MakeVariant([]string{"ANY"}), "target": dbus.MakeVariant("CONTINUE"), "rich_rules": dbus.MakeVariant([]string{`rule port port="25" protocol="tcp" reject`})}
+	var calls []string
+	d := &DBus{call: func(_ context.Context, path dbus.ObjectPath, method string, args ...interface{}) ([]interface{}, error) {
+		calls = append(calls, method)
+		switch method {
+		case service + ".policy.getPolicies", service + ".config.getPolicyNames":
+			return []interface{}{[]string{outboundPolicyName}}, nil
+		case service + ".config.getPolicyByName":
+			if path != configPath || !reflect.DeepEqual(args, []interface{}{outboundPolicyName}) {
+				t.Fatal(path, args)
+			}
+			return []interface{}{policyPath}, nil
+		case service + ".config.policy.getSettings":
+			if path != policyPath {
+				t.Fatal(path)
+			}
+			return []interface{}{settings}, nil
+		case service + ".policy.getPolicySettings":
+			if !reflect.DeepEqual(args, []interface{}{outboundPolicyName}) {
+				t.Fatal(args)
+			}
+			return []interface{}{settings}, nil
+		case service + ".config.addPolicy":
+			if path != configPath || len(args) != 2 || args[0] != outboundPolicyName {
+				t.Fatal(path, args)
+			}
+			return []interface{}{policyPath}, nil
+		case service + ".config.policy.update":
+			if path != policyPath || len(args) != 1 {
+				t.Fatal(path, args)
+			}
+			return nil, nil
+		case service + ".policy.setPolicySettings":
+			if path != rootPath || len(args) != 2 || args[0] != outboundPolicyName {
+				t.Fatal(path, args)
+			}
+			return nil, nil
+		case service + ".reload":
+			if path != rootPath || len(args) != 0 {
+				t.Fatal(path, args)
+			}
+			return nil, nil
+		}
+		return nil, fmt.Errorf("unexpected method %s", method)
+	}}
+	for _, permanent := range []bool{false, true} {
+		state, err := d.ReadPolicy(ctx, permanent)
+		if err != nil || !state.Exists || state.Target != "CONTINUE" || len(state.Rules) != 1 {
+			t.Fatal(state, err)
+		}
+		if err = d.WritePolicyRules(ctx, permanent, []string{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.CreatePolicy(ctx, []string{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 10 {
+		t.Fatalf("unexpected calls: %v", calls)
+	}
+}

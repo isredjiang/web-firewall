@@ -3,6 +3,7 @@ import { useFullscreen } from '@vueuse/core';
 import { useAppStore } from '@/store/modules/app';
 import { useThemeStore } from '@/store/modules/theme';
 import { GLOBAL_HEADER_MENU_ID } from '@/constants/app';
+import { requestV1 } from '@/service/request';
 import GlobalLogo from '../global-logo/index.vue';
 import GlobalBreadcrumb from '../global-breadcrumb/index.vue';
 import GlobalSearch from '../global-search/index.vue';
@@ -27,6 +28,12 @@ defineProps<Props>();
 const appStore = useAppStore();
 const themeStore = useThemeStore();
 const { isFullscreen, toggle } = useFullscreen();
+function reloadFirewall() {
+  window.$dialog?.warning({ title:'重新加载防火墙', content:'firewalld 未保存的临时规则会丢失，确认重新加载？', positiveText:'重新加载', negativeText:'取消', onPositiveClick:async () => {
+    const { error } = await requestV1({ url:'/firewalld/reload', method:'POST' });
+    if (!error) window.$message?.success('firewalld 已重载，请刷新规则列表');
+  } });
+}
 </script>
 
 <template>
@@ -38,6 +45,7 @@ const { isFullscreen, toggle } = useFullscreen();
       <GlobalBreadcrumb v-if="!appStore.isMobile" class="ml-12px" />
     </div>
     <div class="h-full flex-y-center justify-end">
+      <NButton size="small" @click="reloadFirewall">重载防火墙</NButton>
       <GlobalSearch />
       <FullScreen v-if="!appStore.isMobile" :full="isFullscreen" @click="toggle" />
       <LangSwitch :lang="appStore.locale" :lang-options="appStore.localeOptions" @change-lang="appStore.changeLocale" />

@@ -2,15 +2,21 @@ package firewalld
 
 import (
 	"context"
+	"fmt"
 	"server/internal/firewalld"
 
 	"github.com/gogf/gf/v2/frame/g"
 )
 
-type Controller struct{ manager *firewalld.Manager }
+type Controller struct {
+	manager  *firewalld.Manager
+	outbound *firewalld.OutboundManager
+	reload   func(context.Context) error
+}
 
 func New() *Controller {
-	return &Controller{manager: firewalld.NewManager(firewalld.NewDBus(), firewalld.NewGroups("./manifest/config/firewalld-groups.json"))}
+	backend := firewalld.NewDBus()
+	return &Controller{manager: firewalld.NewManager(backend, firewalld.NewGroups("./manifest/config/firewalld-groups.json")), outbound: firewalld.NewOutboundManager(backend), reload: backend.Reload}
 }
 
 type ZonesReq struct {
@@ -57,6 +63,9 @@ func (c *Controller) AddPort(ctx context.Context, req *AddPortReq) (*AddPortRes,
 	err := c.manager.Set(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol}, true)
 	if err != nil {
 		return nil, err
+	}
+	if err = c.reload(ctx); err != nil {
+		return nil, fmt.Errorf("端口已添加，但 firewalld 重载未确认完成，请检查运行状态：%w", err)
 	}
 	return &AddPortRes{}, nil
 }
@@ -133,4 +142,86 @@ func (c *Controller) Assign(ctx context.Context, req *AssignReq) (*AssignRes, er
 		return nil, err
 	}
 	return &AssignRes{}, nil
+}
+
+type DescribeReq struct {
+	g.Meta      `path:"/ports/description" method:"post" tags:"Firewalld"`
+	Zone        string `json:"zone" v:"required"`
+	Port        string `json:"port" v:"required"`
+	Protocol    string `json:"protocol" v:"required"`
+	Description string `json:"description"`
+}
+type DescribeRes struct{}
+
+func (c *Controller) Describe(ctx context.Context, req *DescribeReq) (*DescribeRes, error) {
+	err := c.manager.Describe(ctx, firewalld.Port{Zone: req.Zone, Port: req.Port, Protocol: req.Protocol}, req.Description)
+	if err != nil {
+		return nil, err
+	}
+	return &DescribeRes{}, nil
+}
+
+type OutboundReq struct {
+	g.Meta `path:"/outbound" method:"get" tags:"Firewalld"`
+}
+type OutboundRes struct {
+	Ports         []firewalld.OutboundPort `json:"ports"`
+	PendingReload bool                     `json:"pendingReload"`
+}
+
+func (c *Controller) Outbound(ctx context.Context, _ *OutboundReq) (*OutboundRes, error) {
+	ports, pending, err := c.outbound.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &OutboundRes{Ports: ports, PendingReload: pending}, nil
+}
+
+type AddOutboundReq struct {
+	g.Meta   `path:"/outbound" method:"post" tags:"Firewalld"`
+	Port     string `json:"port" v:"required"`
+	Protocol string `json:"protocol" v:"required"`
+}
+type AddOutboundRes struct {
+	PendingReload bool `json:"pendingReload"`
+}
+
+func (c *Controller) AddOutbound(ctx context.Context, req *AddOutboundReq) (*AddOutboundRes, error) {
+	_, err := c.outbound.Set(ctx, req.Port, req.Protocol, true)
+	if err != nil {
+		return nil, err
+	}
+	if err = c.reload(ctx); err != nil {
+		return nil, fmt.Errorf("规则已保存，但 firewalld 重载未确认完成，请检查运行状态：%w", err)
+	}
+	return &AddOutboundRes{PendingReload: false}, nil
+}
+
+type DeleteOutboundReq struct {
+	g.Meta   `path:"/outbound/delete" method:"post" tags:"Firewalld"`
+	Port     string `json:"port" v:"required"`
+	Protocol string `json:"protocol" v:"required"`
+}
+type DeleteOutboundRes struct {
+	PendingReload bool `json:"pendingReload"`
+}
+
+func (c *Controller) DeleteOutbound(ctx context.Context, req *DeleteOutboundReq) (*DeleteOutboundRes, error) {
+	pending, err := c.outbound.Set(ctx, req.Port, req.Protocol, false)
+	if err != nil {
+		return nil, err
+	}
+	return &DeleteOutboundRes{PendingReload: pending}, nil
+}
+
+type ReloadReq struct {
+	g.Meta `path:"/reload" method:"post" tags:"Firewalld"`
+}
+type ReloadRes struct{}
+
+func (c *Controller) Reload(ctx context.Context, _ *ReloadReq) (*ReloadRes, error) {
+	if err := c.reload(ctx); err != nil {
+		return nil, err
+	}
+	return &ReloadRes{}, nil
 }

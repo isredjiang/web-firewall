@@ -17,13 +17,14 @@ type Groups struct {
 	mu   sync.Mutex
 }
 type groupData struct {
-	Groups      []string          `json:"groups"`
-	Assignments map[string]string `json:"assignments"`
+	Groups       []string          `json:"groups"`
+	Assignments  map[string]string `json:"assignments"`
+	Descriptions map[string]string `json:"descriptions,omitempty"`
 }
 
 func NewGroups(path string) *Groups { return &Groups{path: path} }
 func (g *Groups) load() (groupData, error) {
-	d := groupData{Groups: []string{}, Assignments: map[string]string{}}
+	d := groupData{Groups: []string{}, Assignments: map[string]string{}, Descriptions: map[string]string{}}
 	b, err := os.ReadFile(g.path)
 	if os.IsNotExist(err) {
 		return d, nil
@@ -36,6 +37,9 @@ func (g *Groups) load() (groupData, error) {
 	}
 	if d.Assignments == nil {
 		d.Assignments = map[string]string{}
+	}
+	if d.Descriptions == nil {
+		d.Descriptions = map[string]string{}
 	}
 	return d, nil
 }
@@ -85,6 +89,29 @@ func (g *Groups) Assignments() (map[string]string, error) {
 	defer g.mu.Unlock()
 	d, e := g.load()
 	return d.Assignments, e
+}
+func (g *Groups) Descriptions() (map[string]string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	d, e := g.load()
+	return d.Descriptions, e
+}
+func (g *Groups) Describe(key, description string) error {
+	if utf8.RuneCountInString(description) > 500 {
+		return fmt.Errorf("描述不能超过500字")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	d, err := g.load()
+	if err != nil {
+		return err
+	}
+	if description == "" {
+		delete(d.Descriptions, key)
+	} else {
+		d.Descriptions[key] = description
+	}
+	return g.save(d)
 }
 func (g *Groups) Add(name string) error {
 	if !validGroup(name) {

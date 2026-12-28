@@ -13,12 +13,13 @@ import (
 
 // Port identifies a firewalld zone port (not a service, rich rule or Docker rule).
 type Port struct {
-	Zone      string `json:"zone"`
-	Port      string `json:"port"`
-	Protocol  string `json:"protocol"`
-	Runtime   bool   `json:"runtime"`
-	Permanent bool   `json:"permanent"`
-	Group     string `json:"group"`
+	Zone        string `json:"zone"`
+	Port        string `json:"port"`
+	Protocol    string `json:"protocol"`
+	Runtime     bool   `json:"runtime"`
+	Permanent   bool   `json:"permanent"`
+	Group       string `json:"group"`
+	Description string `json:"description"`
 }
 
 type Backend interface {
@@ -103,16 +104,26 @@ func (m *Manager) List(ctx context.Context, zone string) ([]Port, error) {
 	if err != nil {
 		return nil, err
 	}
+	descriptions, err := m.groups.Descriptions()
+	if err != nil {
+		return nil, err
+	}
 	list := make([]Port, 0, len(all))
 	for k, p := range all {
 		p.Group = assignments[k]
+		p.Description = descriptions[k]
 		list = append(list, p)
 	}
 	sort.Slice(list, func(i, j int) bool {
-		if list[i].Protocol != list[j].Protocol {
-			return list[i].Protocol < list[j].Protocol
+		a, _ := strconv.Atoi(strings.SplitN(list[i].Port, "-", 2)[0])
+		b, _ := strconv.Atoi(strings.SplitN(list[j].Port, "-", 2)[0])
+		if a != b {
+			return a < b
 		}
-		return list[i].Port < list[j].Port
+		if list[i].Port != list[j].Port {
+			return list[i].Port < list[j].Port
+		}
+		return list[i].Protocol < list[j].Protocol
 	})
 	return list, nil
 }
@@ -175,6 +186,24 @@ func (m *Manager) Assign(ctx context.Context, p Port, group string) error {
 	for _, v := range ports {
 		if key(v) == key(p) {
 			return m.groups.Assign(key(p), group)
+		}
+	}
+	return fmt.Errorf("该区域中不存在此端口")
+}
+
+func (m *Manager) Describe(ctx context.Context, p Port, description string) error {
+	if err := validPort(p); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ports, err := m.List(ctx, p.Zone)
+	if err != nil {
+		return err
+	}
+	for _, v := range ports {
+		if key(v) == key(p) {
+			return m.groups.Describe(key(p), description)
 		}
 	}
 	return fmt.Errorf("该区域中不存在此端口")

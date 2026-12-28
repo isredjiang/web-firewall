@@ -151,3 +151,35 @@ func TestValidationAndPartialState(t *testing.T) {
 		t.Fatal("assigned nonexisting port")
 	}
 }
+
+func TestDescriptionsAndNumericOrder(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	for _, number := range []string{"10011", "81", "8080-8200", "443", "80"} {
+		p := Port{Zone: "public", Port: number, Protocol: "tcp"}
+		f.runtime[key(p)] = p
+		f.permanent[key(p)] = p
+	}
+	path := filepath.Join(t.TempDir(), "groups.json")
+	m := NewManager(f, NewGroups(path))
+	p := Port{Zone: "public", Port: "443", Protocol: "tcp"}
+	if err := m.Describe(ctx, p, "网站"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := NewManager(f, NewGroups(path)).List(ctx, "public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"80", "81", "443", "8080-8200", "10011"}
+	for i, value := range want {
+		if list[i].Port != value {
+			t.Fatalf("wrong order: %#v", list)
+		}
+	}
+	if list[2].Description != "网站" {
+		t.Fatalf("description not persisted: %#v", list[2])
+	}
+	if err := m.Describe(ctx, Port{Zone: "public", Port: "44", Protocol: "tcp"}, "bad"); err == nil {
+		t.Fatal("description saved for absent port")
+	}
+}

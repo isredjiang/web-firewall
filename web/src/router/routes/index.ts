@@ -21,7 +21,7 @@ export function createStaticRoutes() {
     // The firewalld edition currently supports inbound ports only.
     if (routeItem.name === 'route') return;
     if (routeItem.name === 'policy' && routeItem.children) {
-      routeItem = { ...routeItem, children: routeItem.children.filter(child => child.name === 'policy_input') } as ElegantRoute;
+      routeItem = { ...routeItem, children: routeItem.children.filter(child => child.name === 'policy_input' || child.name === 'policy_output') } as ElegantRoute;
     }
     if (routeItem.meta?.constant) {
       constantRoutes.push(routeItem);
